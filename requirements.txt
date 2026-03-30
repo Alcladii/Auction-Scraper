@@ -1,0 +1,5 @@
+flask
+playwright
+pandas
+python-dotenv
+requests

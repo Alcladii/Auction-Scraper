@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auction Scraper</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f5f5f5;
+            color: #333;
+            padding: 20px;
+        }
+        .page-header {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 20px;
+            margin-bottom: 24px;
+        }
+        h1 {
+            font-size: 24px;
+        }
+        .search-db-link {
+            display: inline-block;
+            padding: 7px 16px;
+            background: #f0fdf4;
+            color: #15803d;
+            border: 1px solid #86efac;
+            border-radius: 4px;
+            font-size: 14px;
+            font-weight: 600;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .search-db-link:hover { background: #dcfce7; }
+        .controls {
+            background: #fff;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            align-items: flex-end;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .control-group label {
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            color: #666;
+        }
+        select, input[type="text"] {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            min-width: 180px;
+        }
+        select[multiple] {
+            min-height: 120px;
+        }
+        button {
+            padding: 8px 20px;
+            border: none;
+            border-radius: 4px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .btn-primary {
+            background: #2563eb;
+            color: #fff;
+        }
+        .btn-primary:hover { background: #1d4ed8; }
+        .btn-primary:disabled {
+            background: #93c5fd;
+            cursor: not-allowed;
+        }
+        .btn-success {
+            background: #16a34a;
+            color: #fff;
+        }
+        .btn-success:hover { background: #15803d; }
+        .btn-secondary {
+            background: #fff;
+            color: #374151;
+            border: 1px solid #d1d5db;
+        }
+        .btn-secondary:hover { background: #f3f4f6; }
+        .btn-secondary:disabled { opacity: 0.6; cursor: not-allowed; }
+        .search-db-link {
+            display: inline-block;
+            padding: 8px 20px;
+            background: #f0fdf4;
+            color: #15803d;
+            border: 1px solid #86efac;
+            border-radius: 4px;
+            font-size: 14px;
+            font-weight: 600;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .search-db-link:hover { background: #dcfce7; }
+        .mecum-creds {
+            background: #fffbeb;
+            border: 1px solid #fbbf24;
+            border-radius: 6px;
+            padding: 12px 16px;
+            margin-bottom: 20px;
+            display: none;
+        }
+        .mecum-creds h3 {
+            font-size: 13px;
+            font-weight: 700;
+            color: #92400e;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .mecum-creds .creds-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: flex-end;
+        }
+        .mecum-creds .control-group label { color: #78350f; }
+        .mecum-creds input { min-width: 220px; }
+        .mecum-creds .note {
+            font-size: 11px;
+            color: #92400e;
+            margin-top: 8px;
+        }
+        #progress {
+            background: #1e293b;
+            color: #94a3b8;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 20px;
+            font-family: 'Menlo', 'Consolas', monospace;
+            font-size: 13px;
+            max-height: 200px;
+            overflow-y: auto;
+            display: none;
+        }
+        #progress .msg { margin-bottom: 2px; }
+        #progress .msg.done { color: #4ade80; font-weight: bold; }
+        #progress .msg.error { color: #f87171; }
+        .filters {
+            background: #fff;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            display: none;
+            gap: 16px;
+            align-items: flex-end;
+        }
+        .results-info {
+            font-size: 13px;
+            color: #666;
+            margin-bottom: 8px;
+        }
+        .table-wrap {
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            overflow-x: auto;
+            display: none;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        th {
+            background: #f8fafc;
+            padding: 10px 12px;
+            text-align: left;
+            border-bottom: 2px solid #e2e8f0;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+        }
+        th:hover { background: #e2e8f0; }
+        th .sort-arrow { margin-left: 4px; font-size: 10px; }
+        td {
+            padding: 8px 12px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+        tr:hover { background: #f8fafc; }
+        td a {
+            color: #2563eb;
+            text-decoration: none;
+        }
+        td a:hover { text-decoration: underline; }
+        .spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #93c5fd;
+            border-top-color: #2563eb;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div class="page-header">
+        <h1>Auction House Scraper</h1>
+        <a href="/search" class="search-db-link">Search Database &rarr;</a>
+    </div>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>Auction Houses</label>
+            <select id="houses" multiple>
+                {% for key, name in scrapers.items() %}
+                <option value="{{ key }}">{{ name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="control-group" id="yearGroup">
+            <label>Year</label>
+            <select id="year">
+                {% for y in range(2026, 2019, -1) %}
+                <option value="{{ y }}" {% if y == 2025 %}selected{% endif %}>{{ y }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="control-group">
+            <label>&nbsp;</label>
+            <label style="font-size:14px;text-transform:none;cursor:pointer;">
+                <input type="checkbox" id="carsOnly" checked> Cars only (filter accessories)
+            </label>
+        </div>
+        <div class="control-group">
+            <button class="btn-primary" id="scrapeBtn" onclick="startScrape()">
+                Fetch Auction Results
+            </button>
+        </div>
+    </div>
+
+    <!-- BaT options — shown only when Bring a Trailer is selected -->
+    <div class="mecum-creds" id="batOptions" style="background:#eff6ff;border-color:#93c5fd;">
+        <h3 style="color:#1e3a8a;">Bring a Trailer Search Options</h3>
+        <div class="creds-row">
+            <div class="control-group">
+                <label style="color:#1e40af;">Make (optional)</label>
+                <input type="text" id="batMake" placeholder="e.g. Porsche" style="min-width:180px;">
+            </div>
+            <div class="control-group">
+                <label style="color:#1e40af;">Model (optional)</label>
+                <input type="text" id="batModel" placeholder="e.g. 911" style="min-width:180px;">
+            </div>
+            <div class="control-group">
+                <label style="color:#1e40af;">Recency</label>
+                <select id="batRecency" style="min-width:160px;">
+                    <option value="">Auto (from Year)</option>
+                    <option value="7days">Last 7 Days</option>
+                    <option value="month">Last Month</option>
+                    <option value="year">Last Year</option>
+                    <option value="3years">Last 3 Years</option>
+                    <option value="5years">Last 5 Years</option>
+                </select>
+            </div>
+        </div>
+        <p class="note" style="color:#1e3a8a;margin-top:8px;">
+            BaT is an ongoing online auction — results are filtered by recency instead of a single
+            auction event. Leave Make/Model blank to fetch all cars. If "Auto" is selected, the
+            recency is inferred from the Year dropdown above.
+        </p>
+    </div>
+
+    <!-- Mecum credentials — shown only when Mecum is selected -->
+    <div class="mecum-creds" id="mecumCreds">
+        <h3>Mecum Account (optional)</h3>
+        <div class="creds-row">
+            <div class="control-group">
+                <label>Email</label>
+                <input type="email" id="mecumEmail" placeholder="your@email.com" autocomplete="username">
+            </div>
+            <div class="control-group">
+                <label>Password</label>
+                <input type="password" id="mecumPassword" placeholder="••••••••" autocomplete="current-password">
+            </div>
+        </div>
+        <p class="note">
+            Your credentials are used only to log in to Mecum on your behalf for this session —
+            they are never stored or logged by this app.
+            A Mecum account is required to view sold prices.
+            <a href="https://www.mecum.com/register/" target="_blank" style="color:#92400e;">Register on Mecum &rarr;</a>
+        </p>
+    </div>
+
+    <div id="progress"></div>
+
+    <div class="filters" id="filters">
+        <div class="control-group">
+            <label>Filter by Brand</label>
+            <input type="text" id="filterBrand" placeholder="e.g. Ferrari" oninput="applyFilters()">
+        </div>
+        <div class="control-group">
+            <label>Filter by Model</label>
+            <input type="text" id="filterModel" placeholder="e.g. 911" oninput="applyFilters()">
+        </div>
+        <div class="control-group">
+            <label>Filter by Auction House</label>
+            <input type="text" id="filterHouse" placeholder="e.g. RM" oninput="applyFilters()">
+        </div>
+        <div class="control-group">
+            <label>Filter by Auction Name</label>
+            <input type="text" id="filterAuction" placeholder="e.g. Monterey" oninput="applyFilters()">
+        </div>
+        <div class="control-group">
+            <button class="btn-success" onclick="exportCSV()">Export CSV</button>
+        </div>
+        <div class="control-group">
+            <button class="btn-secondary" id="saveBtn" onclick="saveToDb()">Save to Database</button>
+        </div>
+    </div>
+
+    <div class="results-info" id="resultsInfo"></div>
+
+    <div class="table-wrap" id="tableWrap">
+        <table>
+            <thead>
+                <tr>
+                    <th onclick="sortBy('auction_house')">Auction House <span class="sort-arrow" id="sort-auction_house"></span></th>
+                    <th onclick="sortBy('auction_name')">Auction Name <span class="sort-arrow" id="sort-auction_name"></span></th>
+                    <th onclick="sortBy('auction_date')">Date <span class="sort-arrow" id="sort-auction_date"></span></th>
+                    <th onclick="sortBy('car_brand')">Brand <span class="sort-arrow" id="sort-car_brand"></span></th>
+                    <th onclick="sortBy('car_model')">Model <span class="sort-arrow" id="sort-car_model"></span></th>
+                    <th onclick="sortBy('sold_price')">Sold Price <span class="sort-arrow" id="sort-sold_price"></span></th>
+                    <th>Link</th>
+                </tr>
+            </thead>
+            <tbody id="resultsBody"></tbody>
+        </table>
+    </div>
+
+    <script>
+        let allResults = [];
+        let filteredResults = [];
+        let currentJobId = null;
+        let sortField = null;
+        let sortAsc = true;
+
+        // Show/hide Mecum / BaT panels based on selection
+        document.getElementById('houses').addEventListener('change', function() {
+            const selected = Array.from(this.selectedOptions).map(o => o.value);
+            document.getElementById('mecumCreds').style.display =
+                selected.includes('mecum') ? 'block' : 'none';
+            document.getElementById('batOptions').style.display =
+                selected.includes('bringatrailer') ? 'block' : 'none';
+
+            // Grey out the Year selector when BaT is the only selected house
+            const batOnly = selected.includes('bringatrailer') && selected.length === 1;
+            const yearEl  = document.getElementById('year');
+            const yearGroup = document.getElementById('yearGroup');
+            yearEl.disabled = batOnly;
+            yearGroup.style.opacity = batOnly ? '0.4' : '1';
+            yearGroup.title = batOnly ? 'Not used for Bring a Trailer — set Recency in the panel below' : '';
+        });
+
+        function startScrape() {
+            const housesSelect = document.getElementById('houses');
+            const houses = Array.from(housesSelect.selectedOptions).map(o => o.value);
+            const year = document.getElementById('year').value;
+            const carsOnly = document.getElementById('carsOnly').checked;
+            const mecumEmail = document.getElementById('mecumEmail').value.trim();
+            const mecumPassword = document.getElementById('mecumPassword').value;
+
+            if (houses.length === 0) {
+                alert('Please select at least one auction house.');
+                return;
+            }
+
+            const btn = document.getElementById('scrapeBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span>Scraping...';
+
+            const progress = document.getElementById('progress');
+            progress.style.display = 'block';
+            progress.innerHTML = '';
+
+            document.getElementById('filters').style.display = 'none';
+            document.getElementById('tableWrap').style.display = 'none';
+            document.getElementById('resultsInfo').textContent = '';
+
+            const batMake    = document.getElementById('batMake').value.trim();
+            const batModel   = document.getElementById('batModel').value.trim();
+            const batRecency = document.getElementById('batRecency').value;
+
+            fetch('/api/scrape', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    houses,
+                    year,
+                    cars_only: carsOnly,
+                    mecum_email: mecumEmail,
+                    mecum_password: mecumPassword,
+                    bat_make:    batMake,
+                    bat_model:   batModel,
+                    bat_recency: batRecency,
+                }),
+            })
+            .then(r => r.json())
+            .then(data => {
+                currentJobId = data.job_id;
+                listenProgress(data.job_id);
+            })
+            .catch(err => {
+                addProgress('Error: ' + err.message, 'error');
+                btn.disabled = false;
+                btn.textContent = 'Fetch Auction Results';
+            });
+        }
+
+        function listenProgress(jobId) {
+            const evtSource = new EventSource('/api/status/' + jobId);
+            evtSource.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                if (data.done) {
+                    addProgress('Scraping complete! ' + data.count + ' lots found.', 'done');
+                    evtSource.close();
+                    loadResults(jobId);
+                } else if (data.message) {
+                    const cls = data.message.startsWith('Error') ? 'error' : '';
+                    addProgress(data.message, cls);
+                }
+            };
+            evtSource.onerror = function() {
+                evtSource.close();
+                // Try loading results anyway
+                loadResults(jobId);
+            };
+        }
+
+        function addProgress(msg, cls) {
+            const progress = document.getElementById('progress');
+            const div = document.createElement('div');
+            div.className = 'msg' + (cls ? ' ' + cls : '');
+            div.textContent = msg;
+            progress.appendChild(div);
+            progress.scrollTop = progress.scrollHeight;
+        }
+
+        function loadResults(jobId) {
+            fetch('/api/results/' + jobId)
+            .then(r => r.json())
+            .then(data => {
+                allResults = data;
+                applyFilters();
+
+                document.getElementById('filters').style.display = 'flex';
+                document.getElementById('tableWrap').style.display = 'block';
+
+                const btn = document.getElementById('scrapeBtn');
+                btn.disabled = false;
+                btn.textContent = 'Fetch Auction Results';
+            });
+        }
+
+        function applyFilters() {
+            const brand = document.getElementById('filterBrand').value.toLowerCase();
+            const model = document.getElementById('filterModel').value.toLowerCase();
+            const house = document.getElementById('filterHouse').value.toLowerCase();
+            const auction = document.getElementById('filterAuction').value.toLowerCase();
+
+            filteredResults = allResults.filter(r => {
+                if (brand && !(r.car_brand || '').toLowerCase().includes(brand)) return false;
+                if (model && !(r.car_model || '').toLowerCase().includes(model)) return false;
+                if (house && !(r.auction_house || '').toLowerCase().includes(house)) return false;
+                if (auction && !(r.auction_name || '').toLowerCase().includes(auction)) return false;
+                return true;
+            });
+
+            if (sortField) {
+                filteredResults.sort((a, b) => {
+                    let va = (a[sortField] || '').toString().toLowerCase();
+                    let vb = (b[sortField] || '').toString().toLowerCase();
+                    if (va < vb) return sortAsc ? -1 : 1;
+                    if (va > vb) return sortAsc ? 1 : -1;
+                    return 0;
+                });
+            }
+
+            renderTable();
+            document.getElementById('resultsInfo').textContent =
+                `Showing ${filteredResults.length} of ${allResults.length} results`;
+        }
+
+        function sortBy(field) {
+            if (sortField === field) {
+                sortAsc = !sortAsc;
+            } else {
+                sortField = field;
+                sortAsc = true;
+            }
+            // Update sort arrows
+            document.querySelectorAll('.sort-arrow').forEach(el => el.textContent = '');
+            const arrow = document.getElementById('sort-' + field);
+            if (arrow) arrow.textContent = sortAsc ? '\u25B2' : '\u25BC';
+
+            applyFilters();
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('resultsBody');
+            // Limit to 5000 rows for performance
+            const rows = filteredResults.slice(0, 5000);
+            tbody.innerHTML = rows.map(r => `
+                <tr>
+                    <td>${esc(r.auction_house)}</td>
+                    <td>${esc(r.auction_name)}</td>
+                    <td>${esc(r.auction_date)}</td>
+                    <td>${esc(r.car_brand)}</td>
+                    <td>${esc(r.car_model)}</td>
+                    <td>${esc(r.sold_price)}</td>
+                    <td>${r.url ? '<a href="' + esc(r.url) + '" target="_blank">View</a>' : ''}</td>
+                </tr>
+            `).join('');
+
+            if (filteredResults.length > 5000) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = '<td colspan="7" style="text-align:center;color:#666;">Showing first 5000 of ' + filteredResults.length + ' results. Export CSV for all.</td>';
+                tbody.appendChild(tr);
+            }
+        }
+
+        function esc(str) {
+            if (!str) return '';
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        async function saveToDb() {
+            if (!currentJobId) return;
+            const btn = document.getElementById('saveBtn');
+            btn.disabled = true;
+            btn.textContent = 'Saving...';
+            try {
+                const r = await fetch('/api/save/' + currentJobId, {method: 'POST'});
+                const d = await r.json();
+                if (d.saved === 0) {
+                    btn.textContent = `Already saved (${d.skipped} already in DB)`;
+                } else {
+                    btn.textContent = `Saved ${d.saved} new (${d.skipped} already existed)`;
+                }
+            } catch (e) {
+                btn.textContent = 'Save failed';
+            }
+            setTimeout(() => {
+                btn.disabled = false;
+                btn.textContent = 'Save to Database';
+            }, 4000);
+        }
+
+        function exportCSV() {
+            if (!currentJobId) return;
+            const brand = document.getElementById('filterBrand').value;
+            const model = document.getElementById('filterModel').value;
+            const params = new URLSearchParams();
+            if (brand) params.set('brand', brand);
+            if (model) params.set('model', model);
+            window.location.href = '/api/export/' + currentJobId + '?' + params.toString();
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auction Price Search</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f5f5f5;
+            color: #333;
+            padding: 20px;
+        }
+        .page-header {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .page-header h1 { font-size: 24px; }
+        .back-link {
+            color: #2563eb;
+            text-decoration: none;
+            font-size: 14px;
+            white-space: nowrap;
+        }
+        .back-link:hover { text-decoration: underline; }
+        .card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .search-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: flex-end;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .control-group label {
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            color: #666;
+        }
+        input[type="text"] {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            min-width: 180px;
+        }
+        input[type="text"]:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 2px rgba(37,99,235,0.15);
+        }
+        button {
+            padding: 8px 20px;
+            border: none;
+            border-radius: 4px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .btn-primary { background: #2563eb; color: #fff; }
+        .btn-primary:hover { background: #1d4ed8; }
+        .btn-primary:disabled { background: #93c5fd; cursor: not-allowed; }
+        .search-meta {
+            margin-top: 12px;
+            font-size: 13px;
+            color: #666;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+        .export-link {
+            color: #16a34a;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 13px;
+        }
+        .export-link:hover { text-decoration: underline; }
+        .chart-card { display: none; }
+        .chart-wrap {
+            position: relative;
+            height: 380px;
+        }
+        .chart-stats {
+            display: flex;
+            gap: 24px;
+            margin-top: 14px;
+            font-size: 13px;
+            color: #555;
+            flex-wrap: wrap;
+        }
+        .chart-stat strong { font-size: 15px; color: #111; }
+        .no-price-msg {
+            text-align: center;
+            color: #888;
+            padding: 40px 0;
+            font-size: 14px;
+        }
+        .table-card { display: none; }
+        .table-wrap { overflow-x: auto; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        th {
+            background: #f8fafc;
+            padding: 10px 12px;
+            text-align: left;
+            border-bottom: 2px solid #e2e8f0;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+        }
+        th:hover { background: #e2e8f0; }
+        th .sort-arrow { margin-left: 4px; font-size: 10px; }
+        td {
+            padding: 8px 12px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+        tr:hover { background: #f8fafc; }
+        td a { color: #2563eb; text-decoration: none; }
+        td a:hover { text-decoration: underline; }
+        .load-more {
+            text-align: center;
+            padding: 14px;
+            font-size: 13px;
+            color: #666;
+            border-top: 1px solid #f1f5f9;
+        }
+        .load-more a {
+            color: #2563eb;
+            cursor: pointer;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .load-more a:hover { text-decoration: underline; }
+        .spinner {
+            display: inline-block;
+            width: 14px; height: 14px;
+            border: 2px solid #93c5fd;
+            border-top-color: #2563eb;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            vertical-align: middle;
+            margin-right: 6px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #888;
+        }
+        .empty-state p { font-size: 15px; }
+        .empty-state small { font-size: 13px; }
+    </style>
+</head>
+<body>
+    <div class="page-header">
+        <h1>Auction Price Search</h1>
+        <a href="/" class="back-link">&larr; Back to Scraper</a>
+    </div>
+
+    <div class="card">
+        <div class="search-row">
+            <div class="control-group">
+                <label>Brand</label>
+                <input type="text" id="qBrand" placeholder="e.g. Porsche" onkeydown="if(event.key==='Enter')doSearch()">
+            </div>
+            <div class="control-group">
+                <label>Model</label>
+                <input type="text" id="qModel" placeholder="e.g. 911" onkeydown="if(event.key==='Enter')doSearch()">
+            </div>
+            <div class="control-group">
+                <label>Auction House</label>
+                <input type="text" id="qHouse" placeholder="e.g. RM" onkeydown="if(event.key==='Enter')doSearch()">
+            </div>
+            <div class="control-group">
+                <label>&nbsp;</label>
+                <button class="btn-primary" id="searchBtn" onclick="doSearch()">Search</button>
+            </div>
+        </div>
+        <div class="search-meta" id="searchMeta" style="display:none;">
+            <span id="metaText"></span>
+            <a class="export-link" id="exportLink" href="#">Export CSV &darr;</a>
+        </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="card chart-card" id="chartCard">
+        <div class="chart-wrap">
+            <canvas id="priceChart"></canvas>
+            <div class="no-price-msg" id="noPriceMsg" style="display:none;">
+                No USD price data available to chart for this search.
+            </div>
+        </div>
+        <div class="chart-stats" id="chartStats"></div>
+    </div>
+
+    <!-- Results table -->
+    <div class="card table-card" id="tableCard">
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th onclick="sortBy('auction_house')">Auction House <span class="sort-arrow" id="sort-auction_house"></span></th>
+                        <th onclick="sortBy('auction_name')">Auction Name <span class="sort-arrow" id="sort-auction_name"></span></th>
+                        <th onclick="sortBy('auction_date_parsed')">Date <span class="sort-arrow" id="sort-auction_date_parsed"></span></th>
+                        <th onclick="sortBy('car_brand')">Brand <span class="sort-arrow" id="sort-car_brand"></span></th>
+                        <th onclick="sortBy('car_model')">Model <span class="sort-arrow" id="sort-car_model"></span></th>
+                        <th onclick="sortBy('sold_price')">Sold Price <span class="sort-arrow" id="sort-sold_price"></span></th>
+                        <th onclick="sortBy('price_usd')">Price (USD) <span class="sort-arrow" id="sort-price_usd"></span></th>
+                        <th>Link</th>
+                    </tr>
+                </thead>
+                <tbody id="resultsBody"></tbody>
+            </table>
+        </div>
+        <div class="load-more" id="loadMore" style="display:none;"></div>
+    </div>
+
+    <div class="empty-state" id="emptyState">
+        <p>Search for a car brand or model to see price history</p>
+        <small>Data is populated by running scrapes and clicking "Save to Database"</small>
+    </div>
+
+    <script>
+        const HOUSE_COLORS = {
+            "RM Sotheby's":      'rgba(37,  99,  235, 0.8)',
+            'Bonhams':           'rgba(22,  163,  74, 0.8)',
+            'Gooding & Company': 'rgba(234,  88,  12, 0.8)',
+            'Mecum':             'rgba(220,  38,  38, 0.8)',
+            'Broad Arrow':       'rgba(124,  58, 237, 0.8)',
+            'Bring a Trailer':   'rgba(  6, 182, 212, 0.8)',
+        };
+        const DEFAULT_COLOR = 'rgba(107, 114, 128, 0.8)';
+
+        let allResults = [];
+        let sortField = 'auction_date_parsed';
+        let sortAsc = false;
+        let currentOffset = 0;
+        const PAGE_SIZE = 200;
+        let currentTotal = 0;
+        let priceChart = null;
+
+        function doSearch() {
+            const brand = document.getElementById('qBrand').value.trim();
+            const model = document.getElementById('qModel').value.trim();
+            const house = document.getElementById('qHouse').value.trim();
+
+            if (!brand && !model && !house) {
+                alert('Please enter a brand, model, or auction house to search.');
+                return;
+            }
+
+            const btn = document.getElementById('searchBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span>Searching...';
+
+            allResults = [];
+            currentOffset = 0;
+
+            const params = buildParams(brand, model, house, PAGE_SIZE, 0);
+
+            Promise.all([
+                fetch('/api/search?' + params).then(r => r.json()),
+                fetch('/api/chart?' + new URLSearchParams({brand, model})).then(r => r.json()),
+            ]).then(([searchData, chartData]) => {
+                allResults = searchData.results;
+                currentTotal = searchData.total;
+                currentOffset = allResults.length;
+
+                renderTable();
+                renderChart(chartData);
+                updateMeta(searchData.total, brand, model, house);
+
+                document.getElementById('chartCard').style.display = 'block';
+                document.getElementById('tableCard').style.display = 'block';
+                document.getElementById('emptyState').style.display = 'none';
+            }).catch(err => {
+                alert('Search failed: ' + err.message);
+            }).finally(() => {
+                btn.disabled = false;
+                btn.textContent = 'Search';
+            });
+        }
+
+        function buildParams(brand, model, house, limit, offset) {
+            const p = new URLSearchParams();
+            if (brand) p.set('brand', brand);
+            if (model) p.set('model', model);
+            if (house) p.set('house', house);
+            p.set('limit', limit);
+            p.set('offset', offset);
+            return p.toString();
+        }
+
+        function updateMeta(total, brand, model, house) {
+            document.getElementById('searchMeta').style.display = 'flex';
+            document.getElementById('metaText').textContent =
+                `${total.toLocaleString()} result${total !== 1 ? 's' : ''} found`;
+
+            const exportParams = new URLSearchParams();
+            if (brand) exportParams.set('brand', brand);
+            if (model) exportParams.set('model', model);
+            if (house) exportParams.set('house', house);
+            document.getElementById('exportLink').href =
+                '/api/export/search?' + exportParams.toString();
+        }
+
+        function renderChart(data) {
+            const ctx = document.getElementById('priceChart').getContext('2d');
+            const noMsg = document.getElementById('noPriceMsg');
+
+            if (priceChart) {
+                priceChart.destroy();
+                priceChart = null;
+            }
+
+            if (data.count_with_price === 0) {
+                ctx.canvas.style.display = 'none';
+                noMsg.style.display = 'block';
+                document.getElementById('chartStats').innerHTML = '';
+                return;
+            }
+
+            ctx.canvas.style.display = 'block';
+            noMsg.style.display = 'none';
+
+            // Group points by auction house
+            const groups = {};
+            for (const pt of data.points) {
+                const h = pt.auction_house || 'Unknown';
+                if (!groups[h]) groups[h] = [];
+                groups[h].push({
+                    x: new Date(pt.date).getTime(),
+                    y: pt.price_usd,
+                    url: pt.url,
+                    auctionHouse: pt.auction_house,
+                    auctionName: pt.auction_name,
+                    date: pt.date,
+                    brand: pt.car_brand,
+                    model: pt.car_model,
+                    priceLocal: pt.price_local,
+                    priceCurrency: pt.price_currency,
+                    priceUsd: pt.price_usd,
+                });
+            }
+
+            const datasets = Object.entries(groups).map(([house, pts]) => ({
+                label: house,
+                data: pts,
+                backgroundColor: HOUSE_COLORS[house] || DEFAULT_COLOR,
+                pointRadius: 6,
+                pointHoverRadius: 8,
+            }));
+
+            priceChart = new Chart(ctx, {
+                type: 'scatter',
+                data: { datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: {
+                                unit: 'month',
+                                displayFormats: { month: 'MMM yyyy', year: 'yyyy' },
+                                tooltipFormat: 'MMM d, yyyy',
+                            },
+                            title: { display: true, text: 'Sale Date' },
+                        },
+                        y: {
+                            title: { display: true, text: 'Price (USD)' },
+                            ticks: {
+                                callback: v => '$' + v.toLocaleString(),
+                            },
+                        },
+                    },
+                    plugins: {
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => {
+                                    const p = ctx.raw;
+                                    const lines = [
+                                        `${p.auctionHouse} — ${p.auctionName}`,
+                                        `${p.brand} ${p.model}`,
+                                        `Date: ${p.date}`,
+                                    ];
+                                    if (p.priceCurrency && p.priceCurrency !== 'USD' && p.priceLocal != null) {
+                                        lines.push(`${p.priceCurrency} ${p.priceLocal.toLocaleString()}  →  $${p.priceUsd.toLocaleString()} USD`);
+                                    } else {
+                                        lines.push(`$${p.priceUsd.toLocaleString()} USD`);
+                                    }
+                                    return lines;
+                                },
+                            },
+                        },
+                        legend: { position: 'top' },
+                    },
+                    onClick: (evt, elements) => {
+                        if (elements.length > 0) {
+                            const el = elements[0];
+                            const pt = priceChart.data.datasets[el.datasetIndex].data[el.index];
+                            if (pt.url) window.open(pt.url, '_blank');
+                        }
+                    },
+                    cursor: 'pointer',
+                },
+            });
+
+            // Stats bar
+            const median = data.median_usd
+                ? '$' + data.median_usd.toLocaleString()
+                : 'N/A';
+            document.getElementById('chartStats').innerHTML = `
+                <span>Median: <strong>${median}</strong></span>
+                <span>Total results: <strong>${data.count.toLocaleString()}</strong></span>
+                <span>With USD price: <strong>${data.count_with_price.toLocaleString()}</strong></span>
+            `;
+        }
+
+        function renderTable() {
+            const sorted = [...allResults].sort((a, b) => {
+                let va = (a[sortField] ?? '').toString().toLowerCase();
+                let vb = (b[sortField] ?? '').toString().toLowerCase();
+                // Numeric sort for price_usd
+                if (sortField === 'price_usd') {
+                    va = a[sortField] ?? -1;
+                    vb = b[sortField] ?? -1;
+                    return sortAsc ? va - vb : vb - va;
+                }
+                if (va < vb) return sortAsc ? -1 : 1;
+                if (va > vb) return sortAsc ? 1 : -1;
+                return 0;
+            });
+
+            const tbody = document.getElementById('resultsBody');
+            tbody.innerHTML = sorted.map(r => `
+                <tr>
+                    <td>${esc(r.auction_house)}</td>
+                    <td>${esc(r.auction_name)}</td>
+                    <td>${esc(r.auction_date_parsed || r.auction_date)}</td>
+                    <td>${esc(r.car_brand)}</td>
+                    <td>${esc(r.car_model)}</td>
+                    <td>${esc(r.sold_price)}</td>
+                    <td>${formatUsd(r)}</td>
+                    <td>${r.url ? '<a href="' + esc(r.url) + '" target="_blank">View</a>' : ''}</td>
+                </tr>
+            `).join('');
+
+            // Load more footer
+            const loadMore = document.getElementById('loadMore');
+            if (currentTotal > currentOffset) {
+                const remaining = currentTotal - currentOffset;
+                loadMore.style.display = 'block';
+                loadMore.innerHTML = `Showing ${currentOffset.toLocaleString()} of ${currentTotal.toLocaleString()} — <a onclick="loadMore()">Load ${Math.min(remaining, PAGE_SIZE)} more</a>`;
+            } else {
+                loadMore.style.display = 'none';
+            }
+        }
+
+        function loadMore() {
+            const brand = document.getElementById('qBrand').value.trim();
+            const model = document.getElementById('qModel').value.trim();
+            const house = document.getElementById('qHouse').value.trim();
+            const params = buildParams(brand, model, house, PAGE_SIZE, currentOffset);
+
+            fetch('/api/search?' + params).then(r => r.json()).then(data => {
+                allResults = allResults.concat(data.results);
+                currentOffset = allResults.length;
+                renderTable();
+            });
+        }
+
+        function sortBy(field) {
+            if (sortField === field) {
+                sortAsc = !sortAsc;
+            } else {
+                sortField = field;
+                sortAsc = field === 'price_usd' ? false : true;
+            }
+            document.querySelectorAll('.sort-arrow').forEach(el => el.textContent = '');
+            const arrow = document.getElementById('sort-' + field);
+            if (arrow) arrow.textContent = sortAsc ? '\u25B2' : '\u25BC';
+            renderTable();
+        }
+
+        // Set default sort arrow
+        document.getElementById('sort-auction_date_parsed').textContent = '\u25BC';
+
+        function formatUsd(r) {
+            if (r.price_usd == null) return '<span style="color:#aaa">—</span>';
+            const usd = '$' + r.price_usd.toLocaleString();
+            if (r.price_currency && r.price_currency !== 'USD' && r.price_local != null) {
+                return `<span title="${r.price_currency} ${r.price_local.toLocaleString()} converted to USD on ${r.auction_date_parsed || r.auction_date}">${r.price_currency} ${r.price_local.toLocaleString()} <span style="color:#888;font-size:11px;">(≈ ${usd})</span></span>`;
+            }
+            return usd;
+        }
+
+        function esc(str) {
+            if (str == null) return '';
+            const div = document.createElement('div');
+            div.textContent = String(str);
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
