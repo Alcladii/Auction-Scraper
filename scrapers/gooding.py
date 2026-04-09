@@ -137,9 +137,10 @@ class Gooding(BaseScraper):
             make = (v.get("make") or "").strip()
             model_name = (v.get("model") or "").strip()
             if make:
+                _, _, car_year = self.parse_car_brand_model(title)
                 brand, model = make, model_name
             else:
-                brand, model = self.parse_car_brand_model(title)
+                brand, model, car_year = self.parse_car_brand_model(title)
 
             slug = v.get("slug") or ""
             lot_url = f"https://www.goodingco.com/lot/{slug}/" if slug else ""
@@ -159,8 +160,10 @@ class Gooding(BaseScraper):
                 "auction_house": self.name,
                 "auction_name": v.get("auctionName") or "",
                 "auction_date": auction_date,
+                "lot_title": title,
                 "car_brand": brand,
                 "car_model": model,
+                "car_year": car_year,
                 "sold_price": price,
                 "url": lot_url,
                 "item_type": v.get("itemType") or "",

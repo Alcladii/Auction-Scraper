@@ -23,8 +23,10 @@ CREATE TABLE IF NOT EXISTS lots (
     auction_name        TEXT NOT NULL,
     auction_date        TEXT NOT NULL,
     auction_date_parsed TEXT,
+    lot_title           TEXT,
     car_brand           TEXT NOT NULL,
     car_model           TEXT NOT NULL,
+    car_year            INTEGER,
     sold_price          TEXT NOT NULL,
     price_local         INTEGER,
     price_currency      TEXT,
@@ -79,6 +81,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE lots ADD COLUMN price_local INTEGER")
         if "price_currency" not in existing_cols:
             conn.execute("ALTER TABLE lots ADD COLUMN price_currency TEXT")
+        if "lot_title" not in existing_cols:
+            conn.execute("ALTER TABLE lots ADD COLUMN lot_title TEXT")
+        if "car_year" not in existing_cols:
+            conn.execute("ALTER TABLE lots ADD COLUMN car_year INTEGER")
 
 
 def parse_price(price_str: str) -> dict | None:
@@ -105,9 +111,9 @@ def parse_price(price_str: str) -> dict | None:
     if ' - ' in s:
         s = s.split(' - ')[0].strip()
 
-    # Detect currency
+    # Detect currency — use \b only on the left side so "CHF138,000" also matches
     currency = "USD"
-    code_match = re.search(r'\b(GBP|EUR|CHF|CAD|AUD)\b', s, re.IGNORECASE)
+    code_match = re.search(r'\b(GBP|EUR|CHF|CAD|AUD)', s, re.IGNORECASE)
     if code_match:
         currency = code_match.group(1).upper()
     elif '£' in s:
@@ -222,49 +228,73 @@ def _get_fx_rate(currency: str, date: str) -> float | None:
         return None
 
 
+def _prefetch_fx_rates(lots: list) -> None:
+    """
+    Pre-parse all lots and batch-fetch any missing FX rates so that save_lots()
+    only makes one HTTP request per unique (currency, date) pair rather than one
+    per lot.  Rates are stored in the SQLite cache and _FX_CACHE so subsequent
+    calls to _get_fx_rate() return immediately from memory.
+    """
+    needed: set[tuple[str, str]] = set()
+    for lot in lots:
+        price_info = parse_price(lot.get("sold_price", ""))
+        if not price_info or price_info["currency"] == "USD":
+            continue
+        date_parsed = parse_auction_date(lot.get("auction_date", ""))
+        if date_parsed:
+            needed.add((price_info["currency"].upper(), date_parsed))
+
+    # Remove pairs already in memory cache
+    missing = {pair for pair in needed if pair not in _FX_CACHE}
+    if not missing:
+        return
+
+    # Check SQLite cache for remaining pairs
+    with get_connection() as conn:
+        for currency, date in list(missing):
+            row = conn.execute(
+                "SELECT rate FROM fx_rates WHERE date=? AND from_currency=?",
+                (date, currency)
+            ).fetchone()
+            if row:
+                _FX_CACHE[(currency, date)] = row[0]
+                missing.discard((currency, date))
+
+    # Fetch only the truly uncached pairs from the API
+    for currency, date in missing:
+        _get_fx_rate(currency, date)
+
+
 def save_lots(lots: list) -> dict:
     """
     Insert lots that don't already exist (INSERT OR IGNORE on UNIQUE url).
 
-    For each lot:
-    - Parses the sold_price into local currency + amount
-    - Fetches the historical USD exchange rate for non-USD prices
-    - Stores price_local, price_currency, and price_usd
+    FX rates are batch-fetched up front (one HTTP call per unique currency+date
+    pair) so the insert loop never blocks on network I/O.
 
-    Re-saving the same scrape returns {"saved": 0, "skipped": N} — no duplicates created.
+    Re-saving the same scrape returns {"saved": 0, "skipped": N} — no duplicates.
     Returns {"saved": N, "skipped": M, "total": T}.
     """
     if not lots:
         return {"saved": 0, "skipped": 0, "total": 0}
 
+    # Fetch all needed FX rates in one pass before touching the DB
+    _prefetch_fx_rates(lots)
+
     now = datetime.now(timezone.utc).isoformat()
     saved = 0
+    updated = 0
     skipped = 0
 
     with get_connection() as conn:
         for lot in lots:
             url = lot.get("url") or None
-
-            # For lots without a URL, deduplicate by key fields
-            if not url:
-                existing = conn.execute(
-                    """SELECT id FROM lots
-                       WHERE auction_house=? AND auction_name=? AND car_brand=?
-                         AND car_model=? AND sold_price=?""",
-                    (
-                        lot.get("auction_house", ""),
-                        lot.get("auction_name", ""),
-                        lot.get("car_brand", ""),
-                        lot.get("car_model", ""),
-                        lot.get("sold_price", ""),
-                    )
-                ).fetchone()
-                if existing:
-                    skipped += 1
-                    continue
+            lot_title = lot.get("lot_title") or None
+            car_year = lot.get("car_year") or None
+            new_sold_price = lot.get("sold_price", "")
 
             date_parsed = parse_auction_date(lot.get("auction_date", ""))
-            parsed_price = parse_price(lot.get("sold_price", ""))
+            parsed_price = parse_price(new_sold_price)
 
             price_local = None
             price_currency = None
@@ -279,23 +309,77 @@ def save_lots(lots: list) -> dict:
                     rate = _get_fx_rate(price_currency, date_parsed) if date_parsed else None
                     price_usd = round(price_local * rate) if rate is not None else None
 
-            cursor = conn.execute(
+            # --- Try to find an existing record ---
+            existing = None
+            if url:
+                existing = conn.execute(
+                    "SELECT id, car_year, lot_title, sold_price, price_usd FROM lots WHERE url = ?",
+                    (url,)
+                ).fetchone()
+            else:
+                existing = conn.execute(
+                    """SELECT id, car_year, lot_title, sold_price, price_usd FROM lots
+                       WHERE auction_house=? AND auction_name=? AND car_brand=?
+                         AND car_model=? AND sold_price=?""",
+                    (
+                        lot.get("auction_house", ""),
+                        lot.get("auction_name", ""),
+                        lot.get("car_brand", ""),
+                        lot.get("car_model", ""),
+                        new_sold_price,
+                    )
+                ).fetchone()
+
+            if existing:
+                # Build an update for any fields that are newly available or changed
+                updates: dict = {}
+
+                if car_year is not None and existing["car_year"] is None:
+                    updates["car_year"] = car_year
+                if lot_title is not None and existing["lot_title"] is None:
+                    updates["lot_title"] = lot_title
+                # Update price fields if the sold_price changed (e.g. estimate → actual)
+                if new_sold_price and new_sold_price != existing["sold_price"]:
+                    updates["sold_price"] = new_sold_price
+                    updates["price_local"] = price_local
+                    updates["price_currency"] = price_currency
+                    updates["price_usd"] = price_usd
+                elif price_usd is not None and existing["price_usd"] is None:
+                    updates["price_local"] = price_local
+                    updates["price_currency"] = price_currency
+                    updates["price_usd"] = price_usd
+
+                if updates:
+                    set_clause = ", ".join(f"{k} = ?" for k in updates)
+                    conn.execute(
+                        f"UPDATE lots SET {set_clause} WHERE id = ?",
+                        [*updates.values(), existing["id"]]
+                    )
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
+            # --- No existing record — insert fresh ---
+            conn.execute(
                 """
-                INSERT OR IGNORE INTO lots
+                INSERT INTO lots
                     (auction_house, auction_name, auction_date, auction_date_parsed,
-                     car_brand, car_model, sold_price,
+                     lot_title, car_brand, car_model, car_year, sold_price,
                      price_local, price_currency, price_usd,
                      url, scraped_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     lot.get("auction_house", ""),
                     lot.get("auction_name", ""),
                     lot.get("auction_date", ""),
                     date_parsed,
+                    lot_title,
                     lot.get("car_brand", ""),
                     lot.get("car_model", ""),
-                    lot.get("sold_price", ""),
+                    car_year,
+                    new_sold_price,
                     price_local,
                     price_currency,
                     price_usd,
@@ -303,32 +387,101 @@ def save_lots(lots: list) -> dict:
                     now,
                 )
             )
-            if cursor.rowcount > 0:
-                saved += 1
-            else:
-                skipped += 1
+            saved += 1
 
-    return {"saved": saved, "skipped": skipped, "total": len(lots)}
+    return {"saved": saved, "updated": updated, "skipped": skipped, "total": len(lots)}
+
+
+def backfill_rms_not_sold() -> int:
+    """
+    RM Sotheby's returns the pre-sale estimate range (e.g. "$700,000 - $850,000 USD")
+    for lots that were not sold.  Earlier scrapes stored these as prices.
+    This backfill appends " (Not Sold)" to the sold_price and NULLs out the price
+    columns so they don't distort price analytics.
+    Safe to call every startup — skips rows already tagged.
+    Returns count of rows updated.
+    """
+    with get_connection() as conn:
+        result = conn.execute(
+            """
+            UPDATE lots
+            SET sold_price    = sold_price || ' (Not Sold)',
+                price_local   = NULL,
+                price_currency = NULL,
+                price_usd     = NULL
+            WHERE auction_house = 'RM Sotheby''s'
+              AND sold_price LIKE '% - %'
+              AND sold_price NOT LIKE '%(Not Sold)%'
+            """
+        )
+        return result.rowcount
+
+
+def get_filter_options() -> dict:
+    """
+    Return distinct values for all filter dropdowns.
+    models_by_brand is a dict {brand: [model, ...]} for dynamic model filtering.
+    """
+    with get_connection() as conn:
+        brands = [r[0] for r in conn.execute(
+            "SELECT DISTINCT car_brand FROM lots WHERE car_brand != '' ORDER BY car_brand"
+        ).fetchall()]
+
+        models_by_brand: dict[str, list[str]] = {}
+        for row in conn.execute(
+            "SELECT DISTINCT car_brand, car_model FROM lots"
+            " WHERE car_brand != '' AND car_model != '' ORDER BY car_brand, car_model"
+        ).fetchall():
+            models_by_brand.setdefault(row[0], []).append(row[1])
+
+        auction_houses = [r[0] for r in conn.execute(
+            "SELECT DISTINCT auction_house FROM lots WHERE auction_house != '' ORDER BY auction_house"
+        ).fetchall()]
+
+        car_years = [r[0] for r in conn.execute(
+            "SELECT DISTINCT car_year FROM lots WHERE car_year IS NOT NULL ORDER BY car_year DESC"
+        ).fetchall()]
+
+        auction_years = [r[0] for r in conn.execute(
+            "SELECT DISTINCT CAST(strftime('%Y', auction_date_parsed) AS INTEGER) AS yr"
+            " FROM lots WHERE auction_date_parsed IS NOT NULL ORDER BY yr DESC"
+        ).fetchall() if r[0]]
+
+    return {
+        "brands": brands,
+        "models_by_brand": models_by_brand,
+        "auction_houses": auction_houses,
+        "car_years": car_years,
+        "auction_years": auction_years,
+    }
 
 
 def search_lots(brand: str = "", model: str = "", house: str = "",
+                car_year: int | None = None, auction_year: int | None = None,
                 limit: int = 200, offset: int = 0) -> dict:
     """
-    Search stored lots. All params are optional substring matches (case-insensitive).
+    Search stored lots. All params are optional (case-insensitive substring for text,
+    exact match for car_year / auction_year).
     Returns {"results": [...], "total": N}.
     """
     conditions: list[str] = []
     params: list = []
 
     if brand:
-        conditions.append("(car_brand LIKE ? OR car_model LIKE ?)")
-        params.extend([f"%{brand}%", f"%{brand}%"])
+        conditions.append("car_brand LIKE ?")
+        params.append(f"%{brand}%")
     if model:
         conditions.append("car_model LIKE ?")
         params.append(f"%{model}%")
     if house:
         conditions.append("auction_house LIKE ?")
         params.append(f"%{house}%")
+    if car_year:
+        conditions.append("car_year = ?")
+        params.append(car_year)
+    if auction_year:
+        conditions.append("strftime('%Y', auction_date_parsed) = ?")
+        params.append(str(auction_year))
 
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
@@ -340,7 +493,7 @@ def search_lots(brand: str = "", model: str = "", house: str = "",
         rows = conn.execute(
             f"""
             SELECT auction_house, auction_name, auction_date, auction_date_parsed,
-                   car_brand, car_model, sold_price,
+                   lot_title, car_brand, car_model, car_year, sold_price,
                    price_local, price_currency, price_usd, url
             FROM lots {where}
             ORDER BY auction_date_parsed DESC, price_usd DESC
@@ -355,7 +508,41 @@ def search_lots(brand: str = "", model: str = "", house: str = "",
     }
 
 
-def get_chart_data(brand: str = "", model: str = "") -> dict:
+def backfill_prices() -> int:
+    """
+    For rows where price_local and price_currency are set but price_usd is NULL,
+    fetch the historical FX rate and update price_usd.
+    Safe to call every startup — only touches rows where price_usd IS NULL.
+    Returns count of rows updated.
+    """
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT id, price_local, price_currency, auction_date_parsed
+            FROM lots
+            WHERE price_local IS NOT NULL
+              AND price_currency IS NOT NULL
+              AND price_usd IS NULL
+        """).fetchall()
+
+    updated = 0
+    for row in rows:
+        if row["price_currency"] == "USD":
+            price_usd = row["price_local"]
+        else:
+            rate = _get_fx_rate(row["price_currency"], row["auction_date_parsed"])
+            if rate is None:
+                continue
+            price_usd = round(row["price_local"] * rate)
+
+        with get_connection() as conn:
+            conn.execute("UPDATE lots SET price_usd=? WHERE id=?", (price_usd, row["id"]))
+        updated += 1
+
+    return updated
+
+
+def get_chart_data(brand: str = "", model: str = "",
+                   car_year: int | None = None, auction_year: int | None = None) -> dict:
     """
     Return price history points for charting (only lots with a USD price and date).
     Points include price_local and price_currency so tooltips can show both.
@@ -364,11 +551,17 @@ def get_chart_data(brand: str = "", model: str = "") -> dict:
     params: list = []
 
     if brand:
-        conditions.append("(car_brand LIKE ? OR car_model LIKE ?)")
-        params.extend([f"%{brand}%", f"%{brand}%"])
+        conditions.append("car_brand LIKE ?")
+        params.append(f"%{brand}%")
     if model:
         conditions.append("car_model LIKE ?")
         params.append(f"%{model}%")
+    if car_year:
+        conditions.append("car_year = ?")
+        params.append(car_year)
+    if auction_year:
+        conditions.append("strftime('%Y', auction_date_parsed) = ?")
+        params.append(str(auction_year))
 
     where = "WHERE " + " AND ".join(conditions)
 
@@ -377,7 +570,7 @@ def get_chart_data(brand: str = "", model: str = "") -> dict:
             f"""
             SELECT auction_date_parsed AS date, price_usd,
                    price_local, price_currency,
-                   auction_house, auction_name, url, car_brand, car_model
+                   auction_house, auction_name, url, car_brand, car_model, car_year
             FROM lots {where}
             ORDER BY auction_date_parsed ASC
             """,
@@ -395,11 +588,17 @@ def get_chart_data(brand: str = "", model: str = "") -> dict:
     count_conditions: list[str] = []
     count_params: list = []
     if brand:
-        count_conditions.append("(car_brand LIKE ? OR car_model LIKE ?)")
-        count_params.extend([f"%{brand}%", f"%{brand}%"])
+        count_conditions.append("car_brand LIKE ?")
+        count_params.append(f"%{brand}%")
     if model:
         count_conditions.append("car_model LIKE ?")
         count_params.append(f"%{model}%")
+    if car_year:
+        count_conditions.append("car_year = ?")
+        count_params.append(car_year)
+    if auction_year:
+        count_conditions.append("strftime('%Y', auction_date_parsed) = ?")
+        count_params.append(str(auction_year))
     count_where = ("WHERE " + " AND ".join(count_conditions)) if count_conditions else ""
 
     with get_connection() as conn:

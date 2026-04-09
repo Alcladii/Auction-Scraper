@@ -123,20 +123,34 @@ class RMSothebys(BaseScraper):
             all_items.extend(items)
             page_num += 1
 
+        # Deduplicate by link — the first page may be captured by the browser listener
+        # and then fetched again by the pagination loop if the intercepted page wasn't page 0.
+        seen_links = set()
         lots = []
         for lot in all_items:
-            public_name = lot.get("publicName", "")
-            brand, model = self.parse_car_brand_model(public_name)
             link = lot.get("link", "")
+            if link and link in seen_links:
+                continue
+            if link:
+                seen_links.add(link)
+
+            public_name = lot.get("publicName", "")
+            brand, model, car_year = self.parse_car_brand_model(public_name)
             lot_url = f"https://rmsothebys.com{link}" if link else ""
             value = lot.get("value", "")
+            # Range prices (e.g. "$700,000 - $850,000 USD") are pre-sale estimates
+            # shown when the lot was not sold.
+            if value and " - " in value:
+                value = value + " (Not Sold)"
 
             lots.append({
                 "auction_house": self.name,
                 "auction_name": lot.get("header", auction_name),
                 "auction_date": auction_date,
+                "lot_title": public_name,
                 "car_brand": brand,
                 "car_model": model,
+                "car_year": car_year,
                 "sold_price": value,
                 "url": lot_url,
             })

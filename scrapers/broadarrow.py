@@ -93,7 +93,7 @@ class BroadArrow(BaseScraper):
                 if not title:
                     continue
 
-                brand, model = self.parse_car_brand_model(title)
+                brand, model, car_year = self.parse_car_brand_model(title)
                 href = card["href"]
                 lot_url = (
                     f"https://www.broadarrowauctions.com{href}"
@@ -105,8 +105,10 @@ class BroadArrow(BaseScraper):
                     "auction_house": self.name,
                     "auction_name": auction_name,
                     "auction_date": auction_date,
+                    "lot_title": title,
                     "car_brand": brand,
                     "car_model": model,
+                    "car_year": car_year,
                     "sold_price": card.get("price", ""),
                     "url": lot_url,
                 })

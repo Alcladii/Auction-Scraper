@@ -99,13 +99,15 @@ class BringATrailer(BaseScraper):
 
         lots = []
         for item in raw_lots:
-            brand, model_name = self.parse_car_brand_model(item["title"])
+            brand, model_name, car_year = self.parse_car_brand_model(item["title"])
             lots.append({
                 "auction_house": self.name,
                 "auction_name":  auction_name,
                 "auction_date":  item.get("date", auction_date),
+                "lot_title":     item["title"],
                 "car_brand":     brand,
                 "car_model":     model_name,
+                "car_year":      car_year,
                 "sold_price":    item.get("price", ""),
                 "url":           item.get("url", ""),
             })
