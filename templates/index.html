@@ -481,11 +481,29 @@
             const params = new URLSearchParams({year});
             selected.forEach(h => params.append('houses', h));
 
+            // Start the background fetch job
             fetch('/api/auctions?' + params)
                 .then(r => r.json())
                 .then(data => {
-                    auctionData = data;
-                    renderAuctionCheckboxes();
+                    if (data.error) throw new Error(data.error);
+                    pollAuctionJob(data.job_id);
+                })
+                .catch(err => {
+                    body.innerHTML = `<div class="auction-loading" style="color:#ef4444;">Failed to load auctions: ${esc(err.message)}</div>`;
+                });
+        }
+
+        function pollAuctionJob(jobId) {
+            const body = document.getElementById('auctionFilterBody');
+            fetch('/api/auctions/' + jobId)
+                .then(r => r.json())
+                .then(data => {
+                    if (data.done) {
+                        auctionData = data.results || {};
+                        renderAuctionCheckboxes();
+                    } else {
+                        setTimeout(() => pollAuctionJob(jobId), 1000);
+                    }
                 })
                 .catch(() => {
                     body.innerHTML = '<div class="auction-loading" style="color:#ef4444;">Failed to load auctions. All auctions will be scraped.</div>';

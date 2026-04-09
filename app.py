@@ -38,55 +38,71 @@ def index():
 
 
 @app.route("/api/auctions")
-def get_auctions_for_year():
-    """Return the auction list for the requested houses + year (used to populate the filter UI)."""
+def start_auction_fetch():
+    """Start a background job to fetch the auction list for the requested houses + year."""
     houses = request.args.getlist("houses")
     year = int(request.args.get("year", 2025))
 
     if not houses:
         return jsonify({"error": "No houses specified"}), 400
 
-    result = {}
-    pw = None
-    browser = None
-    try:
-        pw = sync_playwright().start()
-        browser = pw.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
-        context = browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Safari/537.36"
-            ),
-        )
-        context.add_init_script(
-            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
-        )
-        page = context.new_page()
+    job_id = str(uuid.uuid4())[:8]
+    jobs[job_id] = {"status": "running", "results": {}, "done": False}
 
-        for house_key in houses:
-            if house_key not in SCRAPERS:
-                continue
-            try:
-                scraper = SCRAPERS[house_key](page)
-                auctions = scraper.get_auctions(year)
-                result[house_key] = auctions
-            except Exception as e:
-                result[house_key] = []
+    def fetch():
+        pw = None
+        browser = None
+        try:
+            pw = sync_playwright().start()
+            browser = pw.chromium.launch(
+                headless=True,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--disable-features=IsolateOrigins,site-per-process",
+                ],
+            )
+            context = browser.new_context(
+                user_agent=(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+            )
+            context.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+            )
+            page = context.new_page()
 
-        context.close()
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        if browser:
-            browser.close()
-        if pw:
-            pw.stop()
+            for house_key in houses:
+                if house_key not in SCRAPERS:
+                    continue
+                try:
+                    scraper = SCRAPERS[house_key](page)
+                    auctions = scraper.get_auctions(year)
+                    jobs[job_id]["results"][house_key] = auctions
+                except Exception as e:
+                    jobs[job_id]["results"][house_key] = []
 
-    return jsonify(result)
+            context.close()
+        except Exception as e:
+            jobs[job_id]["error"] = str(e)
+        finally:
+            jobs[job_id]["done"] = True
+            if browser:
+                browser.close()
+            if pw:
+                pw.stop()
+
+    threading.Thread(target=fetch, daemon=True).start()
+    return jsonify({"job_id": job_id})
+
+
+@app.route("/api/auctions/<job_id>")
+def auction_fetch_status(job_id):
+    if job_id not in jobs:
+        return jsonify({"error": "Job not found"}), 404
+    job = jobs[job_id]
+    return jsonify({"done": job["done"], "results": job.get("results", {})})
 
 
 @app.route("/api/scrape", methods=["POST"])
