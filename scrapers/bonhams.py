@@ -136,7 +136,7 @@ class Bonhams(BaseScraper):
                 name = offer.get("name", "")
                 if not name:
                     continue
-                brand, model = self.parse_car_brand_model(name)
+                brand, model, car_year = self.parse_car_brand_model(name)
                 currency = offer.get("priceCurrency", "")
                 price = offer.get("price", "")
                 price_str = f"{currency} {price}".strip() if price else ""
@@ -148,8 +148,10 @@ class Bonhams(BaseScraper):
                     "auction_house": self.name,
                     "auction_name": auction_name,
                     "auction_date": auction_date,
+                    "lot_title": name,
                     "car_brand": brand,
                     "car_model": model,
+                    "car_year": car_year,
                     "sold_price": price_str,
                     "url": lot_url,
                 })

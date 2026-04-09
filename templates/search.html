@@ -52,18 +52,20 @@
             text-transform: uppercase;
             color: #666;
         }
-        input[type="text"] {
+        input[type="text"], select {
             padding: 8px 12px;
             border: 1px solid #ddd;
             border-radius: 4px;
             font-size: 14px;
-            min-width: 180px;
+            min-width: 160px;
+            background: #fff;
         }
-        input[type="text"]:focus {
+        input[type="text"]:focus, select:focus {
             outline: none;
             border-color: #2563eb;
             box-shadow: 0 0 0 2px rgba(37,99,235,0.15);
         }
+        select { cursor: pointer; }
         button {
             padding: 8px 20px;
             border: none;
@@ -183,16 +185,31 @@
     <div class="card">
         <div class="search-row">
             <div class="control-group">
+                <label>Auction House</label>
+                <input type="text" id="qHouse" list="houseList" placeholder="e.g. RM Sotheby's" onkeydown="if(event.key==='Enter')doSearch()">
+                <datalist id="houseList"></datalist>
+            </div>
+            <div class="control-group">
+                <label>Auction Year</label>
+                <select id="qAuctionYear">
+                    <option value="">All Years</option>
+                </select>
+            </div>
+            <div class="control-group">
                 <label>Brand</label>
-                <input type="text" id="qBrand" placeholder="e.g. Porsche" onkeydown="if(event.key==='Enter')doSearch()">
+                <input type="text" id="qBrand" list="brandList" placeholder="e.g. Porsche" onkeydown="if(event.key==='Enter')doSearch()" oninput="onBrandInput()">
+                <datalist id="brandList"></datalist>
             </div>
             <div class="control-group">
                 <label>Model</label>
-                <input type="text" id="qModel" placeholder="e.g. 911" onkeydown="if(event.key==='Enter')doSearch()">
+                <input type="text" id="qModel" list="modelList" placeholder="e.g. 911" onkeydown="if(event.key==='Enter')doSearch()">
+                <datalist id="modelList"></datalist>
             </div>
             <div class="control-group">
-                <label>Auction House</label>
-                <input type="text" id="qHouse" placeholder="e.g. RM" onkeydown="if(event.key==='Enter')doSearch()">
+                <label>Car Year</label>
+                <select id="qCarYear">
+                    <option value="">All Years</option>
+                </select>
             </div>
             <div class="control-group">
                 <label>&nbsp;</label>
@@ -225,6 +242,7 @@
                         <th onclick="sortBy('auction_house')">Auction House <span class="sort-arrow" id="sort-auction_house"></span></th>
                         <th onclick="sortBy('auction_name')">Auction Name <span class="sort-arrow" id="sort-auction_name"></span></th>
                         <th onclick="sortBy('auction_date_parsed')">Date <span class="sort-arrow" id="sort-auction_date_parsed"></span></th>
+                        <th onclick="sortBy('car_year')">Year <span class="sort-arrow" id="sort-car_year"></span></th>
                         <th onclick="sortBy('car_brand')">Brand <span class="sort-arrow" id="sort-car_brand"></span></th>
                         <th onclick="sortBy('car_model')">Model <span class="sort-arrow" id="sort-car_model"></span></th>
                         <th onclick="sortBy('sold_price')">Sold Price <span class="sort-arrow" id="sort-sold_price"></span></th>
@@ -261,16 +279,69 @@
         const PAGE_SIZE = 200;
         let currentTotal = 0;
         let priceChart = null;
+        let modelsByBrand = {};
+
+        // Load datalist options and dropdowns from DB on page load
+        function loadFilterOptions() {
+            fetch('/api/filter-options').then(r => r.json()).then(data => {
+                modelsByBrand = data.models_by_brand || {};
+
+                setDatalist('brandList', data.brands || []);
+                setDatalist('houseList', data.auction_houses || []);
+
+                const auctionYearSel = document.getElementById('qAuctionYear');
+                (data.auction_years || []).forEach(y => {
+                    const o = document.createElement('option');
+                    o.value = y; o.textContent = y;
+                    auctionYearSel.appendChild(o);
+                });
+
+                const carYearSel = document.getElementById('qCarYear');
+                (data.car_years || []).forEach(y => {
+                    const o = document.createElement('option');
+                    o.value = y; o.textContent = y;
+                    carYearSel.appendChild(o);
+                });
+
+                // Populate model datalist with all models initially
+                updateModelList('');
+            });
+        }
+
+        function setDatalist(id, values) {
+            const dl = document.getElementById(id);
+            dl.innerHTML = values.map(v => `<option value="${esc(v)}">`).join('');
+        }
+
+        function updateModelList(brand) {
+            let models;
+            if (brand && modelsByBrand[brand]) {
+                models = modelsByBrand[brand];
+            } else {
+                // All models across all brands
+                models = Object.values(modelsByBrand).flat();
+                models = [...new Set(models)].sort();
+            }
+            setDatalist('modelList', models);
+        }
+
+        function onBrandInput() {
+            const brand = document.getElementById('qBrand').value.trim();
+            updateModelList(brand);
+        }
+
+        function getFilterValues() {
+            return {
+                brand:       document.getElementById('qBrand').value.trim(),
+                model:       document.getElementById('qModel').value.trim(),
+                house:       document.getElementById('qHouse').value.trim(),
+                car_year:    document.getElementById('qCarYear').value,
+                auction_year: document.getElementById('qAuctionYear').value,
+            };
+        }
 
         function doSearch() {
-            const brand = document.getElementById('qBrand').value.trim();
-            const model = document.getElementById('qModel').value.trim();
-            const house = document.getElementById('qHouse').value.trim();
-
-            if (!brand && !model && !house) {
-                alert('Please enter a brand, model, or auction house to search.');
-                return;
-            }
+            const f = getFilterValues();
 
             const btn = document.getElementById('searchBtn');
             btn.disabled = true;
@@ -279,11 +350,16 @@
             allResults = [];
             currentOffset = 0;
 
-            const params = buildParams(brand, model, house, PAGE_SIZE, 0);
+            const params = buildParams(f, PAGE_SIZE, 0);
+            const chartP = new URLSearchParams();
+            if (f.brand)        chartP.set('brand', f.brand);
+            if (f.model)        chartP.set('model', f.model);
+            if (f.car_year)     chartP.set('car_year', f.car_year);
+            if (f.auction_year) chartP.set('auction_year', f.auction_year);
 
             Promise.all([
                 fetch('/api/search?' + params).then(r => r.json()),
-                fetch('/api/chart?' + new URLSearchParams({brand, model})).then(r => r.json()),
+                fetch('/api/chart?' + chartP).then(r => r.json()),
             ]).then(([searchData, chartData]) => {
                 allResults = searchData.results;
                 currentTotal = searchData.total;
@@ -291,7 +367,7 @@
 
                 renderTable();
                 renderChart(chartData);
-                updateMeta(searchData.total, brand, model, house);
+                updateMeta(searchData.total, f);
 
                 document.getElementById('chartCard').style.display = 'block';
                 document.getElementById('tableCard').style.display = 'block';
@@ -304,25 +380,29 @@
             });
         }
 
-        function buildParams(brand, model, house, limit, offset) {
+        function buildParams(f, limit, offset) {
             const p = new URLSearchParams();
-            if (brand) p.set('brand', brand);
-            if (model) p.set('model', model);
-            if (house) p.set('house', house);
+            if (f.brand)        p.set('brand', f.brand);
+            if (f.model)        p.set('model', f.model);
+            if (f.house)        p.set('house', f.house);
+            if (f.car_year)     p.set('car_year', f.car_year);
+            if (f.auction_year) p.set('auction_year', f.auction_year);
             p.set('limit', limit);
             p.set('offset', offset);
             return p.toString();
         }
 
-        function updateMeta(total, brand, model, house) {
+        function updateMeta(total, f) {
             document.getElementById('searchMeta').style.display = 'flex';
             document.getElementById('metaText').textContent =
                 `${total.toLocaleString()} result${total !== 1 ? 's' : ''} found`;
 
             const exportParams = new URLSearchParams();
-            if (brand) exportParams.set('brand', brand);
-            if (model) exportParams.set('model', model);
-            if (house) exportParams.set('house', house);
+            if (f.brand)        exportParams.set('brand', f.brand);
+            if (f.model)        exportParams.set('model', f.model);
+            if (f.house)        exportParams.set('house', f.house);
+            if (f.car_year)     exportParams.set('car_year', f.car_year);
+            if (f.auction_year) exportParams.set('auction_year', f.auction_year);
             document.getElementById('exportLink').href =
                 '/api/export/search?' + exportParams.toString();
         }
@@ -461,6 +541,7 @@
                     <td>${esc(r.auction_house)}</td>
                     <td>${esc(r.auction_name)}</td>
                     <td>${esc(r.auction_date_parsed || r.auction_date)}</td>
+                    <td>${esc(r.car_year || '')}</td>
                     <td>${esc(r.car_brand)}</td>
                     <td>${esc(r.car_model)}</td>
                     <td>${esc(r.sold_price)}</td>
@@ -481,11 +562,8 @@
         }
 
         function loadMore() {
-            const brand = document.getElementById('qBrand').value.trim();
-            const model = document.getElementById('qModel').value.trim();
-            const house = document.getElementById('qHouse').value.trim();
-            const params = buildParams(brand, model, house, PAGE_SIZE, currentOffset);
-
+            const f = getFilterValues();
+            const params = buildParams(f, PAGE_SIZE, currentOffset);
             fetch('/api/search?' + params).then(r => r.json()).then(data => {
                 allResults = allResults.concat(data.results);
                 currentOffset = allResults.length;
@@ -508,6 +586,9 @@
 
         // Set default sort arrow
         document.getElementById('sort-auction_date_parsed').textContent = '\u25BC';
+
+        // Load filter options on page load
+        loadFilterOptions();
 
         function formatUsd(r) {
             if (r.price_usd == null) return '<span style="color:#aaa">—</span>';

@@ -159,7 +159,7 @@ class Mecum(BaseScraper):
                 if not title:
                     continue
 
-                brand, model = self.parse_car_brand_model(title)
+                brand, model, car_year = self.parse_car_brand_model(title)
                 permalink = hit.get("permalink", "")
                 lot_url = (
                     f"https://www.mecum.com{permalink}"
@@ -182,8 +182,10 @@ class Mecum(BaseScraper):
                     "auction_house": self.name,
                     "auction_name": display_name,
                     "auction_date": auction_date,
+                    "lot_title": title,
                     "car_brand": brand,
                     "car_model": model,
+                    "car_year": car_year,
                     "sold_price": price,
                     "url": lot_url,
                     "lot_type": lot_type,
@@ -196,7 +198,8 @@ class Mecum(BaseScraper):
 
         return all_lots
 
-    def scrape_year(self, year: int, progress_callback=None, cars_only=True) -> list[dict]:
+    def scrape_year(self, year: int, progress_callback=None, cars_only=True,
+                    auction_filter: list | None = None) -> list[dict]:
         """Login (if credentials set), then scrape all auctions for the year."""
         log = progress_callback or (lambda msg: None)
 
@@ -205,6 +208,10 @@ class Mecum(BaseScraper):
 
         log(f"Fetching auctions for {year}...")
         auctions = self.get_auctions(year)
+
+        if auction_filter is not None:
+            auctions = [a for a in auctions if a.get("code") in auction_filter]
+
         log(f"Found {len(auctions)} auctions for {year}")
 
         all_lots = []

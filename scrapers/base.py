@@ -65,12 +65,19 @@ class BaseScraper(ABC):
 
         return True
 
-    def scrape_year(self, year: int, progress_callback=None, cars_only=True) -> list[dict]:
-        """Scrape all lots for a year. Calls get_auctions then get_lots for each."""
+    def scrape_year(self, year: int, progress_callback=None, cars_only=True,
+                    auction_filter: list | None = None) -> list[dict]:
+        """Scrape all lots for a year. Calls get_auctions then get_lots for each.
+
+        auction_filter: if provided, only auctions whose code is in this list are scraped.
+        """
         if progress_callback:
             progress_callback(f"Fetching auctions for {year}...")
 
         auctions = self.get_auctions(year)
+
+        if auction_filter is not None:
+            auctions = [a for a in auctions if a.get("code") in auction_filter]
 
         if progress_callback:
             progress_callback(f"Found {len(auctions)} auctions for {year}")
@@ -106,13 +113,15 @@ class BaseScraper(ABC):
         return all_lots
 
     @staticmethod
-    def parse_car_brand_model(public_name: str) -> tuple[str, str]:
-        """Parse a car name string into (brand, model)."""
+    def parse_car_brand_model(public_name: str) -> tuple[str, str, int | None]:
+        """Parse a car name string into (brand, model, car_year)."""
         name = public_name.strip()
-        name_no_year = re.sub(r"^\d{4}\s+", "", name)
+        year_match = re.match(r"^(\d{4})\s+", name)
+        car_year = int(year_match.group(1)) if year_match else None
+        name_no_year = name[year_match.end():] if year_match else name
 
         if not name_no_year:
-            return name, ""
+            return name, "", car_year
 
         brands = [
             "Alfa Romeo", "Aston Martin", "Austin-Healey", "Rolls-Royce",
@@ -135,9 +144,9 @@ class BaseScraper(ABC):
         for brand in brands:
             if name_no_year.lower().startswith(brand.lower()):
                 model = name_no_year[len(brand):].strip()
-                return brand, model
+                return brand, model, car_year
 
         parts = name_no_year.split(None, 1)
         if len(parts) == 2:
-            return parts[0], parts[1]
-        return name_no_year, ""
+            return parts[0], parts[1], car_year
+        return name_no_year, "", car_year

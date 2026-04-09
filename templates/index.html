@@ -110,6 +110,66 @@
             white-space: nowrap;
         }
         .search-db-link:hover { background: #dcfce7; }
+        .auction-filter {
+            background: #fff;
+            border-radius: 8px;
+            padding: 16px 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .auction-filter-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .auction-filter-header h3 {
+            font-size: 13px;
+            font-weight: 700;
+            text-transform: uppercase;
+            color: #374151;
+            letter-spacing: 0.05em;
+        }
+        .auction-filter-actions { display: flex; gap: 8px; }
+        .auction-filter-actions button {
+            padding: 4px 10px;
+            font-size: 12px;
+            background: #f3f4f6;
+            color: #374151;
+            border: 1px solid #d1d5db;
+        }
+        .auction-filter-actions button:hover { background: #e5e7eb; }
+        .auction-groups { display: flex; flex-wrap: wrap; gap: 20px; }
+        .auction-group { min-width: 200px; }
+        .auction-group-title {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #111;
+            margin-bottom: 6px;
+            cursor: pointer;
+        }
+        .auction-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 0 2px 18px;
+            font-size: 13px;
+            color: #374151;
+            cursor: pointer;
+        }
+        .auction-item:hover, .auction-group-title:hover { color: #2563eb; }
+        .auction-loading {
+            font-size: 13px;
+            color: #666;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
         .mecum-creds {
             background: #fffbeb;
             border: 1px solid #fbbf24;
@@ -255,6 +315,22 @@
         </div>
     </div>
 
+    <!-- Auction filter — appears after houses + year are selected -->
+    <div class="auction-filter" id="auctionFilter" style="display:none;">
+        <div class="auction-filter-header">
+            <h3>Select Auctions to Scrape</h3>
+            <div class="auction-filter-actions">
+                <button onclick="setAllAuctions(true)">Select All</button>
+                <button onclick="setAllAuctions(false)">Deselect All</button>
+            </div>
+        </div>
+        <div id="auctionFilterBody">
+            <div class="auction-loading">
+                <span class="spinner"></span> Loading auctions…
+            </div>
+        </div>
+    </div>
+
     <!-- BaT options — shown only when Bring a Trailer is selected -->
     <div class="mecum-creds" id="batOptions" style="background:#eff6ff;border-color:#93c5fd;">
         <h3 style="color:#1e3a8a;">Bring a Trailer Search Options</h3>
@@ -343,6 +419,7 @@
                     <th onclick="sortBy('auction_house')">Auction House <span class="sort-arrow" id="sort-auction_house"></span></th>
                     <th onclick="sortBy('auction_name')">Auction Name <span class="sort-arrow" id="sort-auction_name"></span></th>
                     <th onclick="sortBy('auction_date')">Date <span class="sort-arrow" id="sort-auction_date"></span></th>
+                    <th onclick="sortBy('car_year')">Year <span class="sort-arrow" id="sort-car_year"></span></th>
                     <th onclick="sortBy('car_brand')">Brand <span class="sort-arrow" id="sort-car_brand"></span></th>
                     <th onclick="sortBy('car_model')">Model <span class="sort-arrow" id="sort-car_model"></span></th>
                     <th onclick="sortBy('sold_price')">Sold Price <span class="sort-arrow" id="sort-sold_price"></span></th>
@@ -359,23 +436,140 @@
         let currentJobId = null;
         let sortField = null;
         let sortAsc = true;
+        let auctionData = {};      // {house_key: [{name, date, code}]}
+        let auctionFetchTimer = null;
 
-        // Show/hide Mecum / BaT panels based on selection
-        document.getElementById('houses').addEventListener('change', function() {
-            const selected = Array.from(this.selectedOptions).map(o => o.value);
+        function onHouseOrYearChange() {
+            const selected = Array.from(document.getElementById('houses').selectedOptions).map(o => o.value);
+
             document.getElementById('mecumCreds').style.display =
                 selected.includes('mecum') ? 'block' : 'none';
             document.getElementById('batOptions').style.display =
                 selected.includes('bringatrailer') ? 'block' : 'none';
 
-            // Grey out the Year selector when BaT is the only selected house
             const batOnly = selected.includes('bringatrailer') && selected.length === 1;
             const yearEl  = document.getElementById('year');
             const yearGroup = document.getElementById('yearGroup');
             yearEl.disabled = batOnly;
             yearGroup.style.opacity = batOnly ? '0.4' : '1';
             yearGroup.title = batOnly ? 'Not used for Bring a Trailer — set Recency in the panel below' : '';
-        });
+
+            // Debounce auction list fetch
+            clearTimeout(auctionFetchTimer);
+            if (selected.length > 0) {
+                auctionFetchTimer = setTimeout(fetchAuctions, 400);
+            } else {
+                document.getElementById('auctionFilter').style.display = 'none';
+                auctionData = {};
+            }
+        }
+
+        document.getElementById('houses').addEventListener('change', onHouseOrYearChange);
+        document.getElementById('year').addEventListener('change', onHouseOrYearChange);
+
+        function fetchAuctions() {
+            const selected = Array.from(document.getElementById('houses').selectedOptions).map(o => o.value);
+            const year = document.getElementById('year').value;
+            if (!selected.length || !year) return;
+
+            auctionData = {};
+            const panel = document.getElementById('auctionFilter');
+            const body  = document.getElementById('auctionFilterBody');
+            panel.style.display = 'block';
+            body.innerHTML = '<div class="auction-loading"><span class="spinner"></span> Loading auctions…</div>';
+
+            const params = new URLSearchParams({year});
+            selected.forEach(h => params.append('houses', h));
+
+            // Start the background fetch job
+            fetch('/api/auctions?' + params)
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) throw new Error(data.error);
+                    pollAuctionJob(data.job_id);
+                })
+                .catch(err => {
+                    body.innerHTML = `<div class="auction-loading" style="color:#ef4444;">Failed to load auctions: ${esc(err.message)}</div>`;
+                });
+        }
+
+        function pollAuctionJob(jobId) {
+            const body = document.getElementById('auctionFilterBody');
+            fetch('/api/auctions/' + jobId)
+                .then(r => r.json())
+                .then(data => {
+                    if (data.done) {
+                        auctionData = data.results || {};
+                        renderAuctionCheckboxes();
+                    } else {
+                        setTimeout(() => pollAuctionJob(jobId), 1000);
+                    }
+                })
+                .catch(() => {
+                    body.innerHTML = '<div class="auction-loading" style="color:#ef4444;">Failed to load auctions. All auctions will be scraped.</div>';
+                });
+        }
+
+        function renderAuctionCheckboxes() {
+            const body = document.getElementById('auctionFilterBody');
+            const houseNames = {{ scrapers | tojson }};
+
+            if (!Object.keys(auctionData).length) {
+                body.innerHTML = '<div class="auction-loading" style="color:#888;">No auctions found.</div>';
+                return;
+            }
+
+            let html = '<div class="auction-groups">';
+            for (const [houseKey, auctions] of Object.entries(auctionData)) {
+                if (!Array.isArray(auctions) || !auctions.length) continue;
+                const houseName = houseNames[houseKey] || houseKey;
+                html += `<div class="auction-group">
+                    <label class="auction-group-title">
+                        <input type="checkbox" class="house-toggle" data-house="${esc(houseKey)}" checked
+                               onchange="toggleHouseAuctions(this)">
+                        ${esc(houseName)}
+                    </label>`;
+                auctions.forEach(a => {
+                    const codeEsc = esc(a.code);
+                    const nameEsc = esc(a.name || a.code);
+                    html += `<label class="auction-item">
+                        <input type="checkbox" class="auction-cb" data-house="${esc(houseKey)}"
+                               data-code="${codeEsc}" checked>
+                        ${nameEsc}${a.date ? ' <span style="color:#999;font-size:11px;">(' + esc(a.date) + ')</span>' : ''}
+                    </label>`;
+                });
+                html += '</div>';
+            }
+            html += '</div>';
+            body.innerHTML = html;
+        }
+
+        function toggleHouseAuctions(checkbox) {
+            const house = checkbox.dataset.house;
+            document.querySelectorAll(`.auction-cb[data-house="${house}"]`)
+                .forEach(cb => cb.checked = checkbox.checked);
+        }
+
+        function setAllAuctions(checked) {
+            document.querySelectorAll('.auction-cb, .house-toggle')
+                .forEach(cb => cb.checked = checked);
+        }
+
+        function getAuctionFilter() {
+            // Returns {house_key: [code, ...]} for houses whose auctions are loaded.
+            // If all auctions for a house are checked, returns null for that house (= scrape all).
+            const filter = {};
+            for (const [houseKey, auctions] of Object.entries(auctionData)) {
+                if (!Array.isArray(auctions) || !auctions.length) continue;
+                const allCodes = auctions.map(a => a.code);
+                const checked = Array.from(
+                    document.querySelectorAll(`.auction-cb[data-house="${houseKey}"]:checked`)
+                ).map(cb => cb.dataset.code);
+                // Only apply a filter if the user deselected at least one auction
+                filter[houseKey] = checked.length === allCodes.length ? null : checked;
+            }
+            return filter;
+        }
 
         function startScrape() {
             const housesSelect = document.getElementById('houses');
@@ -418,6 +612,7 @@
                     bat_make:    batMake,
                     bat_model:   batModel,
                     bat_recency: batRecency,
+                    auction_filter: getAuctionFilter(),
                 }),
             })
             .then(r => r.json())
@@ -530,6 +725,7 @@
                     <td>${esc(r.auction_house)}</td>
                     <td>${esc(r.auction_name)}</td>
                     <td>${esc(r.auction_date)}</td>
+                    <td>${esc(r.car_year || '')}</td>
                     <td>${esc(r.car_brand)}</td>
                     <td>${esc(r.car_model)}</td>
                     <td>${esc(r.sold_price)}</td>
@@ -559,13 +755,19 @@
             try {
                 const r = await fetch('/api/save/' + currentJobId, {method: 'POST'});
                 const d = await r.json();
-                if (d.saved === 0) {
-                    btn.textContent = `Already saved (${d.skipped} already in DB)`;
+                if (d.error) {
+                    btn.textContent = 'Error: ' + d.error;
+                } else if (d.saved === 0 && (d.updated || 0) === 0) {
+                    btn.textContent = `No changes (${d.skipped} already up to date)`;
                 } else {
-                    btn.textContent = `Saved ${d.saved} new (${d.skipped} already existed)`;
+                    const parts = [];
+                    if (d.saved)    parts.push(`${d.saved} new`);
+                    if (d.updated)  parts.push(`${d.updated} updated`);
+                    if (d.skipped)  parts.push(`${d.skipped} unchanged`);
+                    btn.textContent = `Saved — ${parts.join(', ')}`;
                 }
             } catch (e) {
-                btn.textContent = 'Save failed';
+                btn.textContent = 'Save failed: ' + e.message;
             }
             setTimeout(() => {
                 btn.disabled = false;
